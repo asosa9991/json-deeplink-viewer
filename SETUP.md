@@ -85,12 +85,12 @@ cd json-deeplink-viewer
 
 ```bash
 avdmanager create avd \
-  --name headless-pixel \
+  --name headless-pixel-9 \
   --package "system-images;android-34;google_apis;arm64-v8a" \
-  --device "pixel_6"
+  --device "pixel_9"
 # (answer "no" if asked to create a custom hardware profile)
 
-"$ANDROID_HOME/emulator/emulator" -avd headless-pixel -no-window -no-audio -no-boot-anim &
+"$ANDROID_HOME/emulator/emulator" -avd headless-pixel-9 -no-window -no-audio -no-boot-anim &
 ```
 
 `-no-window` means literally no window is ever created — this is headless
@@ -168,15 +168,104 @@ built and installed per the steps above.
 
 ---
 
-## Porting notes (Linux / Intel Mac)
+## Ubuntu Linux (server) setup
 
-- Replace all `brew install` steps with the platform equivalent: a JDK 17
-  package, and the Android command-line tools zip from
-  `https://developer.android.com/studio#command-tools` extracted manually
-  (`sdkmanager` lives under `cmdline-tools/latest/bin/`).
-- Use `x86_64` system images/AVD device abi on Intel hardware.
-- On Linux, the emulator needs `/dev/kvm` access (`sudo usermod -aG kvm $USER`,
-  then re-login) for hardware acceleration; without it the emulator still
-  runs but much slower (software rendering).
-- `$ANDROID_HOME` will not be `/opt/homebrew/...` — adjust every command
-  above accordingly (e.g. wherever you extracted the SDK).
+Not yet run end-to-end on Ubuntu — this section adapts the validated macOS
+steps above to `apt` + manually-installed SDK tools. Flag any deviation
+back rather than silently working around it.
+
+Target: Ubuntu 22.04 or 24.04 LTS. Match the system-image ABI to the
+server's CPU: `x86_64` on a standard cloud VM, `arm64-v8a` on Graviton/ARM
+instances.
+
+### 1. Packages
+
+```bash
+sudo apt-get update
+sudo apt-get install -y openjdk-17-jdk unzip curl python3 python3-venv python3-pip cpu-checker
+```
+
+### 2. KVM (hardware acceleration — without this the emulator still runs, just much slower)
+
+```bash
+sudo apt-get install -y qemu-kvm
+sudo usermod -aG kvm "$USER"
+# log out and back in for the group change to take effect, then:
+kvm-ok    # must report "KVM acceleration can be used"
+```
+
+If this is a cloud VM, confirm nested virtualization is enabled at the
+hypervisor level first (e.g. GCE needs `--enable-nested-virtualization` at
+instance creation) — `kvm-ok` will fail regardless of the `usermod` above if
+the host doesn't expose `/dev/kvm` at all.
+
+### 3. Android SDK command-line tools
+
+There's no Homebrew equivalent here — download the "Command line tools
+only" zip for Linux from the official SDK page
+(https://developer.android.com/studio#command-tools) and extract it into
+the specific nested layout `sdkmanager` expects:
+
+```bash
+mkdir -p ~/android-sdk/cmdline-tools
+cd ~/android-sdk/cmdline-tools
+unzip ~/Downloads/commandlinetools-linux-*.zip
+mv cmdline-tools latest   # sdkmanager only finds it at .../cmdline-tools/latest/
+
+export ANDROID_HOME=$HOME/android-sdk
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+```
+
+Persist those three `export` lines in `~/.bashrc` (or equivalent) — every
+step below assumes them.
+
+### 4. Accept licenses + install packages
+
+Same commands as macOS §2–3, just with `x86_64` (or `arm64-v8a` on ARM
+hosts) in place of the Mac's `arm64-v8a`:
+
+```bash
+yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+sdkmanager --sdk_root="$ANDROID_HOME" \
+  "platform-tools" "platforms;android-34" "build-tools;34.0.0" "emulator" \
+  "system-images;android-34;google_apis;x86_64"
+```
+
+### 5. Gradle, AVD, install — identical to macOS §4–6
+
+Same commands, with `system-images;android-34;google_apis;x86_64` and
+`headless-pixel-9`/`pixel_9` as above. One addition for a headless Linux
+server with no X server at all: the emulator's UI toolkit (Qt) still
+initializes even with `-no-window`, and can fail without a display unless
+told to run offscreen:
+
+```bash
+export QT_QPA_PLATFORM=offscreen
+emulator -avd headless-pixel-9 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
+```
+
+`-gpu swiftshader_indirect` forces software rendering — the right choice
+for a server with no real GPU. If `QT_QPA_PLATFORM=offscreen` alone isn't
+enough on a given distro/image, fall back to running the whole emulator
+under `xvfb-run` (`sudo apt-get install -y xvfb`,
+`xvfb-run -a emulator -avd ...`).
+
+### 6. Python + Pillow, run the API — identical to macOS §7–8
+
+`python3-venv` was already installed in step 1, so `python3 -m venv .venv`
+works without the extra package Ubuntu sometimes requires
+(`python3.<X>-venv` if the base `python3-venv` doesn't cover the installed
+minor version — check `python3 --version` and install the matching
+`python3.<minor>-venv` package if `venv` creation fails).
+
+### 7. Exposing the API remotely
+
+This is the main thing that differs in intent from the Mac setup: on a
+server you likely *want* `:8500` reachable from outside. Do both of:
+
+- Edit `json_screenshot_api.py`'s last line to bind `"0.0.0.0"` instead of
+  `"127.0.0.1"`.
+- Open the port deliberately (`sudo ufw allow 8500/tcp`, or the cloud
+  provider's firewall/security-group equivalent) — and note there is **no
+  authentication** on this API as shipped, so scope the firewall rule to
+  known IPs rather than `0.0.0.0/0` unless that's acceptable for this use case.
