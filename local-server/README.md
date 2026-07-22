@@ -30,6 +30,50 @@ or the screenshot itself fails.
 
 `GET /api/health` reports adb device state.
 
+### Full-page screenshots (scrolling content)
+
+A single `screencap` only captures the visible viewport — if the JSON tree
+is taller than one screen, everything below the fold is missing. Add
+`?full=1` to capture the whole scrollable page instead:
+
+```bash
+curl -X POST -H "Content-Type: application/json" \
+  -d @big-payload.json \
+  "http://127.0.0.1:8500/api/json?full=1" \
+  -o full-screenshot.png
+```
+
+This needs Pillow (not in stdlib) — run the server with the bundled venv:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python3 json_screenshot_api.py
+```
+
+Without Pillow available, `?full=1` returns `501` (plain `/api/json`
+single-shot mode still works with stdlib alone).
+
+**How it works:** screenshots, scrolls, and stitches in a loop —
+
+1. Scrolls to the top first (defensive: the app already resets scroll on
+   every fresh payload, but this guards against any other stale state).
+2. Repeatedly: `input swipe` to scroll down one screen, `screencap`, then
+   find how many new rows of content appeared by comparing a thin band
+   against the previous shot at every candidate offset and picking the
+   best pixel match.
+3. Stops when a swipe changes nothing (reached the bottom) or after
+   `MAX_SCROLLS` (default 25).
+4. Stitches the unique bands into one tall image.
+
+**The one non-obvious bug this hit:** the alignment search must never
+compare against the status bar or the system gesture-nav pill — both are
+pixel-identical across every screenshot, so a naive search "matches" them
+almost anywhere in a mostly-dark UI (near-zero diff score) and picks the
+wrong offset, producing a stitched image with the nav pill duplicated
+several times. Fixed by confining both the comparison strips and the
+appended bands to the window between `TOP_MARGIN_FRAC`/`BOTTOM_MARGIN_FRAC`
+(12%/6% of screen height by default), which comfortably excludes both.
+
 ## How it works
 
 1. Validates the POST body as JSON, then re-serializes it (`json.dumps`,
@@ -55,3 +99,5 @@ or the screenshot itself fails.
 | `PORT` | `8500` |
 | `MAX_JSON_BYTES` | `8388608` (8MB) |
 | `RENDER_WAIT_SEC` | `0.9` |
+| `SCROLL_SETTLE_SEC` (full-page only) | `0.35` |
+| `MAX_SCROLLS` (full-page only) | `25` |
