@@ -5,12 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>JSON Viewer</title>
 <style>
+  /* Dark is the default (matches the app's original/only look). Explicit
+     light mode is set via document.documentElement.dataset.theme, driven
+     by a `theme` extra on the invoking intent -- see MainActivity's
+     JsBridge.getTheme() and this file's __loadFromNative(). No
+     prefers-color-scheme: these are automated/headless screenshot
+     invocations, not a human with an OS preference: the caller (whichever
+     REST API triggered the deeplink) requests a theme explicitly, or gets
+     the same dark default as before. */
   :root {
     --bg: #0c0c10; --panel: #16161e; --line: rgba(255,255,255,.08);
     --ink: #e2e2e8; --dim: #8b8ba0; --faint: #4a4a5a;
     --accent: #6366f1; --accent-soft: #818cf8;
     --str: #7dd3a8; --num: #67b7dc; --bool: #c99bf0; --nul: #6a6a7a;
     --ok: #22c55e; --err: #ef4444;
+    --bar-bg: rgba(22,22,30,.9); --toast-bg: rgba(22,22,30,.95);
+    --ov-1: rgba(255,255,255,.05); --ov-2: rgba(255,255,255,.1);
+    --ov-3: rgba(255,255,255,.14); --ov-4: rgba(255,255,255,.035);
+    --ov-5: rgba(255,255,255,.08);
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f5f0; --panel: #ffffff; --line: rgba(20,24,27,.1);
+    --ink: #14181b; --dim: #5a625f; --faint: #8b9490;
+    --accent: #4338ca; --accent-soft: #4f46e5;
+    --str: #15803d; --num: #1d4ed8; --bool: #7e22ce; --nul: #78716c;
+    --ok: #16a34a; --err: #dc2626;
+    --bar-bg: rgba(244,245,240,.92); --toast-bg: rgba(255,255,255,.95);
+    --ov-1: rgba(20,24,27,.045); --ov-2: rgba(20,24,27,.12);
+    --ov-3: rgba(20,24,27,.16); --ov-4: rgba(20,24,27,.035);
+    --ov-5: rgba(20,24,27,.06);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -23,7 +46,7 @@
   /* ── toolbar ── */
   #bar {
     display: flex; align-items: center; gap: 6px; padding: 10px 12px;
-    background: rgba(22,22,30,.9); border-bottom: 1px solid var(--line);
+    background: var(--bar-bg); border-bottom: 1px solid var(--line);
     flex-shrink: 0; overflow-x: auto; white-space: nowrap;
   }
   #bar .brand { display: flex; align-items: center; gap: 8px; margin-right: 6px; flex-shrink: 0; }
@@ -32,10 +55,10 @@
   #meta { font-size: 11px; color: var(--faint); margin-right: auto; flex-shrink: 0; padding-left: 4px; }
   .btn {
     font: 600 11.5px system-ui, sans-serif; color: var(--ink); cursor: pointer;
-    padding: 6px 11px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1);
-    background: rgba(255,255,255,.05); flex-shrink: 0; transition: background .12s;
+    padding: 6px 11px; border-radius: 8px; border: 1px solid var(--ov-2);
+    background: var(--ov-1); flex-shrink: 0; transition: background .12s;
   }
-  .btn:active { background: rgba(255,255,255,.14); }
+  .btn:active { background: var(--ov-3); }
   .btn.accent { background: var(--accent); border-color: transparent; }
   .btn.accent:active { background: #7577f3; }
 
@@ -45,7 +68,7 @@
     display: flex; align-items: flex-start; gap: 4px; padding: 2px 4px; border-radius: 6px;
     position: relative;
   }
-  .row:hover { background: rgba(255,255,255,.035); }
+  .row:hover { background: var(--ov-4); }
   .row:hover > .actions { opacity: 1; }
   .indent { flex-shrink: 0; width: 16px; }
   .toggle {
@@ -73,7 +96,7 @@
     border: none; background: transparent; color: var(--faint); cursor: pointer;
     font-size: 13px; padding: 0 4px; border-radius: 4px; line-height: 20px;
   }
-  .actions button:hover { color: var(--ink); background: rgba(255,255,255,.08); }
+  .actions button:hover { color: var(--ink); background: var(--ov-5); }
   .actions button.del:hover { color: var(--err); }
   .children { }
 
@@ -103,7 +126,7 @@
 
   #toast {
     position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(20px);
-    background: rgba(22,22,30,.95); border: 1px solid var(--line); border-radius: 20px;
+    background: var(--toast-bg); border: 1px solid var(--line); border-radius: 20px;
     padding: 8px 16px; font-size: 12px; opacity: 0; transition: opacity .15s, transform .15s;
     pointer-events: none;
   }
@@ -534,6 +557,13 @@
   }
 
   window.__loadFromNative = function () {
+    try {
+      // Explicit per-call, not sticky: a request with no theme extra always
+      // means dark (the original default), same as if theme were never a
+      // feature at all -- not "whatever the last call happened to set."
+      var theme = (window.Native && window.Native.getTheme && window.Native.getTheme()) || "";
+      document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+    } catch (e) { /* pre-theme-support Native bridge; dark stays the default */ }
     try {
       var json = window.Native ? window.Native.getInitialJson() : "";
       load(json);
